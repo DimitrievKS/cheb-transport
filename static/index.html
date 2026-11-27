@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Умный транспорт — Чебоксары</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.min.css">
+<style>
+:root{--bg:#f6f8f7;--panel:#ffffff;--ink:#16302b;--muted:#5d726c;--line:#d5dfdb;--accent:#0b7a6b;--warn:#b45309;--bad:#b42318;--warnbg:#fff3e0;--badbg:#fde8e6;--demobg:#e8eefc;--demo:#2745a1}
+@media (prefers-color-scheme:dark){:root{--bg:#10201d;--panel:#18302b;--ink:#e6f1ee;--muted:#9bb4ad;--line:#2b4741;--accent:#4fd1bd;--warn:#fbbf6a;--bad:#ff8a7e;--warnbg:#3a2c12;--badbg:#3d1d1a;--demobg:#1b2748;--demo:#a9bcff}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-top:env(safe-area-inset-top)}
+header{background:var(--panel);border-bottom:1px solid var(--line);padding:10px 12px;display:flex;gap:10px;align-items:center}
+h1{font-size:.95rem;margin:0;flex:1;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+select{font:inherit;font-size:.85rem;padding:7px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:52%}
+
+#transportMenu{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+.transport-tab{border:2px solid var(--tab-color);border-radius:10px;padding:7px 2px;background:transparent;color:var(--ink);font:inherit;font-size:.72rem;font-weight:700;cursor:pointer;min-width:0;white-space:nowrap}
+.transport-tab .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--tab-color);margin-right:5px}
+.transport-tab.active{background:var(--tab-color);color:#fff}
+.transport-tab.active .dot{background:#fff}
+.transport-tab[data-kind="all"]{--tab-color:#475569}
+.transport-tab[data-kind="trolley"]{--tab-color:#2563eb}
+.transport-tab[data-kind="bus"]{--tab-color:#159447}
+.transport-tab[data-kind="minibus"]{--tab-color:#e87916}
+#route{width:100%}
+.bus.trolley{background:#2563eb}.bus.bus-type{background:#159447}.bus.minibus{background:#e87916}
+.bus.stale{opacity:.72}
+
+#banner{display:none;padding:8px 12px;font-size:.9rem;border-bottom:1px solid var(--line)}
+#banner.warn{display:block;background:var(--warnbg);color:var(--warn)}
+#banner.bad{display:block;background:var(--badbg);color:var(--bad)}
+#demo{display:none;padding:6px 12px;background:var(--demobg);color:var(--demo);font-size:.85rem}
+#map{flex:1;min-height:0}
+footer{background:var(--panel);border-top:1px solid var(--line);padding:8px 12px calc(8px + env(safe-area-inset-bottom));font-size:.88rem;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
+.bus{background:var(--accent);color:#fff;font-weight:700;font-size:12px;border-radius:12px;padding:3px 7px;border:2px solid #fff;white-space:nowrap;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.35);position:absolute;transform:translate(-50%,-50%)}
+.bus.stale{opacity:.72}
+.leaflet-popup-content{font:14px/1.4 system-ui,sans-serif;margin:10px 12px}
+.leaflet-attribution-flag{display:none !important}  /* флаг из Leaflet 1.9 не нужен */
+.leaflet-popup-content b{font-size:15px}
+</style>
+</head>
+<body>
+<header><h1>Транспорт Чебоксар</h1><select id="route" aria-label="Маршрут"></select></header>
+<nav id="transportMenu" aria-label="Вид транспорта">
+<button class="transport-tab active" data-kind="all" type="button"><span class="dot"></span>Все</button>
+<button class="transport-tab" data-kind="trolley" type="button"><span class="dot"></span>Троллейбус</button>
+<button class="transport-tab" data-kind="bus" type="button"><span class="dot"></span>Автобус</button>
+<button class="transport-tab" data-kind="minibus" type="button"><span class="dot"></span>Маршрутка</button>
+</nav>
+<div id="demo">Демо-режим: симуляция, это не реальный транспорт.</div>
+<div id="banner" role="status"></div>
+<div id="map"></div>
+<footer><span id="upd">Обновление: нет данных</span><span id="cnt"></span></footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
+<script>
+const POLL_MS = 5000, STALE_S = 30, KEY = "cheb_route";
+// Код вида транспорта у источника: Т — троллейбус, А — автобус, М — маршрутка.
+const KIND_BY_TYPE = { "Т": "trolley", "А": "bus", "М": "minibus" };
+const CLASS_BY_KIND = { trolley: "trolley", bus: "bus-type", minibus: "minibus" };
+let kind = "all";
+const map = L.map("map").setView([56.1322, 47.2519], 13);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; участники <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a>"
+}).addTo(map);
+
+// На мелком масштабе машины собираются в кружки с числом.
+const cluster = L.markerClusterGroup({
+  maxClusterRadius: 46,
+  disableClusteringAtZoom: 16,
+  showCoverageOnHover: false
+}).addTo(map);
+
+const sel = document.getElementById("route"), banner = document.getElementById("banner");
+const markers = new Map();
+let fitted = false;
+
+const store = {
+  get(){ try{ return localStorage.getItem(KEY) || ""; }catch(e){ return ""; } },
+  set(v){ try{ localStorage.setItem(KEY, v); }catch(e){} }
+};
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function setBanner(kind, text){
+  banner.className = kind || ""; banner.textContent = text || "";
+}
+async function getJSON(url){
+  const r = await fetch(url, {cache:"no-store"});
+  if(!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+async function loadRoutes(){
+  try{
+    const routes = await getJSON("/api/routes");
+    const saved = store.get();
+    sel.innerHTML = '<option value="">Все маршруты</option>' +
+      routes.map(r => `<option value="${esc(r.route_id)}">${esc(r.name)}</option>`).join("");
+    if(routes.some(r => r.route_id === saved)) sel.value = saved;
+  }catch(e){ /* повторим при следующем опросе */ }
+}
+sel.addEventListener("change", () => { store.set(sel.value); fitted = false; tick(); });
+
+// Вкладки видов транспорта: фильтруют уже полученные позиции по коду типа.
+document.querySelectorAll(".transport-tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    kind = btn.dataset.kind;
+    document.querySelectorAll(".transport-tab").forEach(b => b.classList.toggle("active", b === btn));
+    fitted = false;
+    tick();
+  });
+});
+
+function age(s){ return s < 60 ? Math.round(s) + " с" : Math.round(s/60) + " мин"; }
+
+function render(vehicles, stale){
+  const seen = new Set();
+  for(const v of vehicles){
+    if(v.latitude == null || v.longitude == null) continue;
+    seen.add(v.vehicle_id);
+    const kindClass = CLASS_BY_KIND[KIND_BY_TYPE[v.vehicle_type]] || "";
+    const html = `<div class="bus ${kindClass} ${stale ? "stale" : ""}">${esc(v.route_name)}</div>`;
+    const icon = L.divIcon({className:"", html, iconSize:[0,0], iconAnchor:[0,0]});
+    const info = `<b>${esc(v.route_name)}</b><br>Машина: ${esc(v.vehicle_id)}<br>` +
+      `Получено сервером: ${esc(new Date(v.received_at).toLocaleTimeString("ru-RU"))}<br>` +
+      `Время измерения: ${v.source_timestamp ? esc(new Date(v.source_timestamp*1000).toLocaleTimeString("ru-RU")) : "неизвестно"}`;
+    let m = markers.get(v.vehicle_id);
+    if(!m){
+      m = L.marker([v.latitude, v.longitude], {icon}).bindPopup(info);
+      cluster.addLayer(m);          // скопления: иначе сотни плашек перекрывают друг друга
+      markers.set(v.vehicle_id, m);
+    }
+    else { m.setLatLng([v.latitude, v.longitude]).setIcon(icon); m.getPopup().setContent(info); }
+  }
+  for(const [id, m] of markers) if(!seen.has(id)){ cluster.removeLayer(m); markers.delete(id); }
+  if(!fitted && markers.size){
+    const bounds = L.featureGroup([...markers.values()]).getBounds();
+    if(bounds.isValid()){
+      const span = bounds.getNorth() - bounds.getSouth();
+      // Пригородные маршруты растягивают рамку на весь район — для города это бесполезно.
+      if(span > 0.12) map.setView([56.1322, 47.2519], 12);
+      else map.fitBounds(bounds.pad(0.2), {maxZoom:15});
+      fitted = true;
+    }
+  }
+}
+
+async function tick(){
+  const upd = document.getElementById("upd"), cnt = document.getElementById("cnt");
+  let status;
+  try{ status = await getJSON("/api/status"); }
+  catch(e){
+    setBanner("bad", "Нет связи с сервером. Показаны последние полученные позиции, они могут быть неточными.");
+    markers.forEach(m => m.getElement()?.firstChild?.classList.add("stale"));
+    return;
+  }
+  document.getElementById("demo").style.display = status.is_demo ? "block" : "none";
+  upd.textContent = status.last_success
+    ? "Данные получены " + age(status.data_age_s) + " назад" : "Обновление: нет данных";
+
+  const route = sel.value;
+  let vehicles = [];
+  try{
+    vehicles = await getJSON("/api/vehicles" + (route ? "?route_id=" + encodeURIComponent(route) : ""));
+  }catch(e){}
+  if(kind !== "all") vehicles = vehicles.filter(v => KIND_BY_TYPE[v.vehicle_type] === kind);
+
+  const stale = status.data_age_s == null || status.data_age_s > STALE_S;
+  if(!status.last_success) setBanner("bad", "Позиции не получены" + (status.last_error ? ": " + status.last_error : "."));
+  else if(stale) setBanner("warn", "Данные устарели: последнее обновление " + age(status.data_age_s) + " назад." + (status.last_error ? " " + status.last_error : ""));
+  else if(!vehicles.length) setBanner("warn", "Позиции не получены. Это не значит, что транспорта нет на линии.");
+  else setBanner("", "");
+
+  cnt.textContent = "Машин: " + vehicles.length;
+  render(vehicles, stale);
+}
+
+loadRoutes().then(tick);
+setInterval(() => { if(!sel.options.length || sel.options.length === 1) loadRoutes(); tick(); }, POLL_MS);
+</script>
+</body>
+</html>

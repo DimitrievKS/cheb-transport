@@ -1,0 +1,995 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Транспорт Чебоксар</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="vendor/markercluster.css">
+<link rel="stylesheet" href="vendor/markercluster-default.css">
+<style>
+:root{
+  --bg:#f4f7f6; --panel:#ffffff; --ink:#12211e; --muted:#5c6f6a; --line:#dbe4e1;
+  --accent:#0b7a6b; --warn:#b45309; --warnbg:#fff4e2; --bad:#b42318; --badbg:#fde8e6;
+  --trolley:#32c0d9; --bus:#e74949; --mini:#f5b823; --all:#5a6b74;
+  --shadow:0 1px 3px rgba(16,32,28,.16);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0f1b18; --panel:#16241f; --ink:#e8f2ef; --muted:#9bb0aa; --line:#28403a;
+    --accent:#4fd1bd; --warn:#fbbf6a; --warnbg:#3a2c12; --bad:#ff8a7e; --badbg:#3d1d1a;
+    --shadow:0 1px 3px rgba(0,0,0,.55);
+  }
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  display:flex;flex-direction:column;background:var(--bg);color:var(--ink);
+  font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  padding-top:env(safe-area-inset-top);
+  -webkit-tap-highlight-color:transparent;
+}
+
+/* ---------- шапка ---------- */
+header{
+  background:var(--panel);border-bottom:1px solid var(--line);
+  padding:8px 10px;display:flex;align-items:center;gap:7px;
+}
+h1{font-size:1rem;margin:0;font-weight:700;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pill{font-size:.74rem;font-weight:700;padding:4px 8px;border-radius:999px;background:var(--bg);color:var(--muted);white-space:nowrap}
+.pill.ok{color:var(--accent)}
+.pill.warn{background:var(--warnbg);color:var(--warn)}
+.pill.bad{background:var(--badbg);color:var(--bad)}
+.iconbtn{
+  border:1px solid var(--line);background:var(--bg);color:var(--ink);
+  width:34px;height:34px;border-radius:9px;font-size:1rem;line-height:1;cursor:pointer;flex:none;
+}
+.iconbtn:active{transform:scale(.96)}
+.iconbtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+
+/* ---------- виды транспорта ---------- */
+#kinds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:7px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+.kind{
+  border:2px solid var(--k);border-radius:10px;background:transparent;color:var(--ink);
+  font:inherit;font-size:.78rem;font-weight:700;padding:7px 2px;cursor:pointer;min-width:0;
+  display:flex;align-items:center;justify-content:center;gap:4px;
+}
+.kind .dot{width:8px;height:8px;border-radius:50%;background:var(--k);flex:none}
+.kind.active{background:var(--k);color:#fff}
+.kind.active .dot{background:#fff}
+.kind[data-kind="all"]{--k:var(--all)}
+.kind[data-kind="trolley"]{--k:var(--trolley)}
+.kind[data-kind="bus"]{--k:var(--bus)}
+.kind[data-kind="mini"]{--k:var(--mini)}
+.kind[data-kind="mini"].active{color:#3a2a00}
+
+/* ---------- маршрут + избранное ---------- */
+#routes{background:var(--panel);border-bottom:1px solid var(--line);padding:7px 10px 8px}
+#route{width:100%;font:inherit;font-size:.88rem;padding:8px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink)}
+#favs{display:flex;gap:6px;overflow-x:auto;padding-top:6px;scrollbar-width:none}
+#favs::-webkit-scrollbar{display:none}
+#favs:empty{display:none}
+.fav{
+  border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;
+  padding:5px 10px;font:inherit;font-size:.78rem;font-weight:700;white-space:nowrap;cursor:pointer;
+}
+.fav.active{border-color:var(--accent);color:var(--accent);background:transparent}
+#shapeNote,#hint{display:none;font-size:.74rem;color:var(--muted);padding-top:5px}
+#shapeNote.on,#hint.on{display:block}
+
+/* ---------- баннер ---------- */
+#banner{display:none;padding:7px 11px;font-size:.83rem;border-bottom:1px solid var(--line)}
+#banner.warn{display:block;background:var(--warnbg);color:var(--warn)}
+#banner.bad{display:block;background:var(--badbg);color:var(--bad)}
+
+/* ---------- карта ---------- */
+#map{flex:1;min-height:0;background:var(--bg)}
+.leaflet-container{font:inherit;background:var(--bg)}
+
+/* элементы Leaflet по умолчанию белые — в тёмной теме это ломает читаемость */
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--ink);box-shadow:0 3px 14px rgba(0,0,0,.28)}
+.leaflet-container a.leaflet-popup-close-button{color:var(--muted)}
+.leaflet-bar a,.leaflet-bar a:hover{background:var(--panel);color:var(--ink);border-bottom-color:var(--line)}
+.leaflet-control-attribution{background:var(--panel);color:var(--muted)}
+.leaflet-control-attribution a{color:var(--accent)}
+/* Leaflet 1.9 вставляет в атрибуцию флаг — он тут не нужен */
+.leaflet-attribution-flag{display:none !important}
+
+/* скопление машин на мелком масштабе */
+.cl{
+  background:var(--all);color:#fff;border-radius:50%;border:2px solid #fff;
+  display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;
+  box-shadow:var(--shadow);
+}
+
+/* маркер машины: нулевой контейнер, плашка центрируется на точке */
+.veh{
+  position:absolute;transform:translate(-50%,-50%);
+  display:flex;align-items:center;justify-content:center;
+}
+.veh .num{
+  background:var(--c);color:#fff;font-weight:800;font-size:11px;line-height:1;
+  padding:3px 5px;border-radius:7px;border:2px solid #fff;box-shadow:var(--shadow);white-space:nowrap;
+}
+.veh.yellow .num{color:#3a2a00}
+
+/* Стрелка-игла: крутится вокруг центра плашки, поэтому видно, КУДА едет машина.
+   Угол поворота = курс (0 — на север, 90 — на восток). */
+.veh .arrow{
+  position:absolute;left:50%;top:50%;width:0;height:0;
+  transform-origin:0 0;pointer-events:none;
+}
+.veh .arrow::before{
+  content:"";position:absolute;left:-6px;top:-27px;width:0;height:0;
+  border-left:6px solid transparent;border-right:6px solid transparent;
+  border-bottom:11px solid var(--c);
+  filter:drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 3px rgba(255,255,255,.9));
+}
+.veh.stale .num{opacity:.5}
+.veh.stale .arrow::before{opacity:.5}
+/* много машин на одном маршруте — уменьшаем плашки, чтобы не перекрывали друг друга */
+.veh.dense .num{font-size:10px;padding:2px 4px;border-radius:6px}
+.veh.dense .arrow::before{top:-22px;border-left-width:5px;border-right-width:5px;border-bottom-width:9px}
+
+/* остановка */
+.stop{width:9px;height:9px;border-radius:50%;background:var(--panel);border:2px solid var(--muted);box-shadow:0 0 0 1px rgba(0,0,0,.18)}
+
+.popup{font-size:.85rem;line-height:1.45;min-width:180px}
+.popup b{font-size:.95rem}
+.popup .row{display:flex;justify-content:space-between;gap:8px;color:var(--muted);margin-top:2px}
+.popup .row span:first-child{flex:0 1 auto;min-width:0}
+.popup .row span:last-child{color:var(--ink);text-align:right;flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
+.popup .badges{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.popup .badge{font-size:.71rem;font-weight:700;padding:2px 6px;border-radius:6px;background:var(--bg);color:var(--muted)}
+.popup .note{color:var(--muted);font-size:.77rem;margin-top:6px}
+.popup button{
+  margin-top:8px;width:100%;padding:7px;border:0;border-radius:8px;
+  background:var(--accent);color:#fff;font:inherit;font-weight:700;font-size:.83rem;cursor:pointer;
+}
+.popup pre{
+  margin:6px 0 0;max-height:150px;overflow:auto;font-size:.72rem;background:var(--bg);
+  padding:6px;border-radius:6px;white-space:pre-wrap;word-break:break-word;
+}
+
+/* ---------- альбомная ориентация: экономим вертикаль под карту ---------- */
+@media (orientation:landscape) and (max-height:560px){
+  header{padding:4px 10px}
+  h1{font-size:.9rem}
+  .iconbtn{width:30px;height:30px;border-radius:8px;font-size:.9rem}
+  #kinds{padding:4px 8px;gap:5px}
+  .kind{padding:4px 2px;font-size:.68rem;border-width:1.5px;border-radius:8px}
+  #routes{padding:4px 8px 5px}
+  #route{padding:5px 7px;font-size:.8rem;border-radius:7px}
+  #favs{padding-top:4px}
+  .fav{padding:3px 8px;font-size:.72rem}
+  #shapeNote,#hint{display:none !important}
+  footer{padding:4px 10px calc(4px + env(safe-area-inset-bottom));font-size:.75rem}
+  #banner{padding:5px 10px;font-size:.78rem}
+  #diagWrap{max-height:60%}
+}
+
+/* ---------- подвал и диагностика ---------- */
+footer{
+  background:var(--panel);border-top:1px solid var(--line);
+  padding:8px 11px calc(8px + env(safe-area-inset-bottom));
+  font-size:.81rem;color:var(--muted);display:flex;justify-content:space-between;gap:8px;
+}
+#diagWrap{display:none;background:var(--panel);border-top:1px solid var(--line);padding:9px 11px;max-height:45%;overflow:auto}
+#diagWrap.open{display:block}
+#diag{margin:0 0 8px;font:11px/1.4 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:var(--ink)}
+#copyDiag{width:100%;padding:9px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Транспорт Чебоксар</h1>
+  <span id="age" class="pill">нет данных</span>
+  <button id="btnStops" class="iconbtn" title="Остановки" type="button">◎</button>
+  <button id="btnRefresh" class="iconbtn" title="Обновить" type="button">↻</button>
+</header>
+
+<nav id="kinds" aria-label="Вид транспорта">
+  <button class="kind active" data-kind="all" type="button"><span class="dot"></span>Все</button>
+  <button class="kind" data-kind="trolley" type="button"><span class="dot"></span>Троллейбус</button>
+  <button class="kind" data-kind="bus" type="button"><span class="dot"></span>Автобус</button>
+  <button class="kind" data-kind="mini" type="button"><span class="dot"></span>Маршрутка</button>
+</nav>
+
+<div id="routes">
+  <select id="route" aria-label="Маршрут"><option value="all">Загрузка маршрутов…</option></select>
+  <div id="favs"></div>
+  <div id="shapeNote"></div>
+  <div id="hint"></div>
+</div>
+
+<div id="banner" role="status"></div>
+<div id="map"></div>
+
+<div id="diagWrap">
+  <pre id="diag"></pre>
+  <button id="copyDiag" type="button">Копировать диагностику</button>
+</div>
+
+<footer id="foot"><span id="upd">Ждём данные…</span><span id="cnt"></span></footer>
+
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/markercluster.js"></script>
+<script>
+(function(){
+"use strict";
+
+// ------------------------------------------------------------------ константы
+var KIND_COLOR = { trolley:"#32c0d9", bus:"#e74949", mini:"#f5b823" };
+var KIND_LABEL = { trolley:"Троллейбус", bus:"Автобус", mini:"Маршрутка" };
+var STALE_SEC  = 150;          // столько секунд позиция считается свежей
+var KEY_FAVS   = "cheb.favs.v2";
+var KEY_SEL    = "cheb.sel.v2";
+var CITY_CENTER = [56.1322, 47.2519];
+
+// ------------------------------------------------------------------ состояние
+var state = {
+  routes: [],
+  groups: [],
+  groupByKey: {},
+  stations: [],
+  vehicles: {},        // id -> машина
+  status: null,
+  kind: "all",
+  selected: "all",
+  favs: [],
+  shapes: {},          // routeId -> точки нитки
+  shapeNote: "",
+  showStops: false
+};
+
+var markers = {};      // id -> marker
+var trailLines = {};   // id -> polyline
+var stopMarkers = {};  // stationId -> marker
+var shapeLayer = null;
+var fitted = false;
+
+// ------------------------------------------------------------------ утилиты
+function $(id){ return document.getElementById(id); }
+function esc(s){
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
+    return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c];
+  });
+}
+function keys(obj){ return Object.keys(obj); }
+
+var store = {
+  get: function(key, fallback){
+    try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+    catch(e){ return fallback; }
+  },
+  set: function(key, value){
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch(e){}
+  }
+};
+
+/** Вид транспорта по коду источника: Т — троллейбус, А — автобус, М — маршрутка. */
+function kindOf(code){
+  var c = String(code || "").toUpperCase().trim();
+  if(c === "Т" || c === "T" || c.indexOf("ТРОЛ") === 0) return "trolley";
+  if(c === "М" || c === "M") return "mini";
+  if(c === "А" || c === "A") return "bus";
+  return "bus";
+}
+
+/** У одной остановки в источнике пустое имя — подставляем запасной текст. */
+/** Курс в градусах -> слово: 0 — север, 90 — восток. */
+function compass(deg){
+  var names = ["север", "северо-восток", "восток", "юго-восток",
+               "юг", "юго-запад", "запад", "северо-запад"];
+  var idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
+  return names[idx];
+}
+
+function stationName(s){
+  if(!s) return "Остановка";
+  return s.name || "Остановка без названия";
+}
+
+function ageText(seconds){
+  if(seconds == null || !isFinite(seconds)) return "нет данных";
+  var s = Math.max(0, Math.round(seconds));
+  if(s < 60) return s + " с";
+  var m = Math.round(s / 60);
+  if(m < 60) return m + " мин";
+  return Math.round(m / 60) + " ч";
+}
+
+function setBanner(kind, text){
+  var el = $("banner");
+  el.className = kind || "";
+  el.textContent = text || "";
+}
+
+/** Высота карты меняется при открытии диагностики и подсказок — Leaflet об этом не знает. */
+function relayout(){
+  setTimeout(function(){ map.invalidateSize(); }, 60);
+}
+
+// ------------------------------------------------------------------ карта
+var map = L.map("map", { zoomControl: false, attributionControl: true }).setView(CITY_CENTER, 13);
+
+// Кнопки масштаба внизу справа: слева они перекрывают попап машины.
+L.control.zoom({ position: "bottomright" }).addTo(map);
+
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: "&copy; участники OpenStreetMap"
+}).addTo(map);
+
+map.createPane("stopsPane").style.zIndex = 420;
+map.createPane("shapePane").style.zIndex = 410;
+
+var stopsLayer = L.layerGroup().addTo(map);
+
+/**
+ * Скопления машин. В режиме «весь транспорт» 270+ плашек перекрывают друг друга
+ * и карта превращается в кашу, поэтому там машины собираются в кружки с числом.
+ * На масштабе улицы (zoom 16) кластеризация отключается.
+ */
+var cluster = L.markerClusterGroup({
+  maxClusterRadius: 46,
+  disableClusteringAtZoom: 16,
+  showCoverageOnHover: false,
+  spiderfyOnMaxZoom: true,
+  iconCreateFunction: function(c){
+    var n = c.getChildCount();
+    var size = n < 10 ? 30 : (n < 50 ? 36 : 42);
+    return L.divIcon({
+      className: "",
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
+      html: '<div class="cl" style="width:' + size + 'px;height:' + size + 'px">' + n + "</div>"
+    });
+  }
+});
+cluster.addTo(map);
+
+var clustered = true; // сейчас машины лежат в cluster, а не прямо на карте
+
+// ------------------------------------------------------------------ маршруты
+/** Один маршрут = две записи источника (туда и обратно). Склеиваем по виду и номеру. */
+function buildGroups(){
+  var byKey = {};
+  var list = [];
+  for(var i = 0; i < state.routes.length; i++){
+    var r = state.routes[i];
+    var kind = kindOf(r.type);
+    var num = String(r.num || r.name || "").replace(/^[А-Яа-яA-Za-z]-?/, "").trim();
+    var key = kind + "|" + num;
+    if(!byKey[key]){
+      byKey[key] = { key: key, kind: kind, num: num, ids: [], directions: [], name: r.name || num };
+      list.push(byKey[key]);
+    }
+    byKey[key].ids.push(String(r.id));
+    byKey[key].directions.push({ from: r.from || "", to: r.to || "", id: String(r.id) });
+  }
+  list.sort(function(a, b){
+    var na = parseFloat(a.num), nb = parseFloat(b.num);
+    if(isFinite(na) && isFinite(nb) && na !== nb) return na - nb;
+    return a.num.localeCompare(b.num, "ru");
+  });
+  state.groups = list;
+  state.groupByKey = byKey;
+}
+
+function groupsForKind(){
+  if(state.kind === "all") return state.groups;
+  return state.groups.filter(function(g){ return g.kind === state.kind; });
+}
+
+function groupLabel(g){
+  var d = null;
+  for(var i = 0; i < g.directions.length; i++){
+    if(g.directions[i].from && g.directions[i].to){ d = g.directions[i]; break; }
+  }
+  return KIND_LABEL[g.kind] + " " + g.num + (d ? " · " + d.from + " → " + d.to : "");
+}
+
+function renderRouteSelect(){
+  var sel = $("route");
+  var list = groupsForKind();
+  var parts = ['<option value="all">Весь транспорт (' + list.length + ")</option>"];
+  for(var i = 0; i < list.length; i++){
+    var g = list[i];
+    var d = null;
+    for(var j = 0; j < g.directions.length; j++){
+      if(g.directions[j].from && g.directions[j].to){ d = g.directions[j]; break; }
+    }
+    var dir = d ? " — " + esc(d.from) + " → " + esc(d.to) : "";
+    parts.push('<option value="' + esc(g.key) + '">' + esc(KIND_LABEL[g.kind] + " " + g.num) + dir + "</option>");
+  }
+  sel.innerHTML = parts.join("");
+
+  var allowed = state.selected === "all" || !!state.groupByKey[state.selected];
+  if(!allowed) state.selected = "all";
+  if(state.selected !== "all" && state.kind !== "all" && state.groupByKey[state.selected].kind !== state.kind){
+    state.selected = "all";
+  }
+  sel.value = state.selected;
+}
+
+function renderFavs(){
+  var box = $("favs");
+  var html = [];
+  for(var i = 0; i < state.favs.length; i++){
+    var g = state.groupByKey[state.favs[i]];
+    if(!g) continue;
+    html.push(
+      '<button class="fav' + (g.key === state.selected ? " active" : "") + '" data-key="' + esc(g.key) +
+      '" type="button" style="border-color:' + KIND_COLOR[g.kind] + '">' +
+      esc(KIND_LABEL[g.kind].charAt(0) + "-" + g.num) + "</button>"
+    );
+  }
+  box.innerHTML = html.join("");
+}
+
+function selectRoute(key){
+  state.selected = key;
+  $("route").value = key;
+  store.set(KEY_SEL, { kind: state.kind, route: key });
+  renderFavs();
+  drawShape();
+  fitted = false;   // при выборе маршрута камера подстраивается под его машины
+  applyFilter();
+  if(key !== "all" && state.groupByKey[key]) requestShape(state.groupByKey[key]);
+}
+
+// ------------------------------------------------------------------ нитка маршрута
+function requestShape(g){
+  if(!window.Android || !window.Android.requestRouteShape) return;
+  // У маршрута две записи в источнике — «туда» и «обратно». Рисуем обе нитки,
+  // иначе машины встречного направления висят в стороне от линии.
+  for(var i = 0; i < g.ids.length; i++){
+    var id = g.ids[i];
+    if(state.shapes[id] !== undefined) continue;   // уже запрашивали
+    state.shapes[id] = [];
+    window.Android.requestRouteShape(id);
+  }
+}
+
+window.onRouteShape = function(payload){
+  if(!payload) return;
+  var id = String(payload.id);
+  var points = Array.isArray(payload.points) ? payload.points : [];
+  state.shapes[id] = points;
+  state.shapeNote = points.length ? "" : (payload.error || "источник не отдаёт нитку маршрута");
+  drawShape();
+};
+
+function drawShape(){
+  if(shapeLayer){ map.removeLayer(shapeLayer); shapeLayer = null; }
+  var g = state.groupByKey[state.selected];
+  var note = $("shapeNote");
+  if(!g){ note.className = ""; note.textContent = ""; relayout(); return; }
+
+  var group = L.layerGroup();
+  var lines = [];
+  for(var i = 0; i < g.ids.length; i++){
+    var pts = state.shapes[g.ids[i]] || [];
+    if(pts.length) lines.push(pts.map(function(p){ return [p[0], p[1]]; }));
+  }
+  var total = lines.length;
+  // Белая подложка под линией: иначе цветная нитка теряется на пёстрой карте.
+  for(var a = 0; a < lines.length; a++){
+    L.polyline(lines[a], {
+      color: "#ffffff", weight: 8, opacity: 0.85,
+      pane: "shapePane", lineJoin: "round", lineCap: "round"
+    }).addTo(group);
+  }
+  for(var b = 0; b < lines.length; b++){
+    L.polyline(lines[b], {
+      color: KIND_COLOR[g.kind], weight: 4, opacity: 0.95,
+      pane: "shapePane", lineJoin: "round", lineCap: "round"
+    }).addTo(group);
+  }
+  if(total){
+    group.addTo(map);
+    shapeLayer = group;
+    note.className = "";
+    note.textContent = "";
+  } else {
+    note.className = "on";
+    note.textContent = "Нитка маршрута: " + (state.shapeNote || "нет данных от источника");
+  }
+  relayout();
+}
+
+// ------------------------------------------------------------------ фильтр
+function matchesGroup(v, g){
+  // Сверяем по виду и номеру: rid машины и id маршрута совпадают не всегда.
+  return v.kind === g.kind && String(v.route) === String(g.num);
+}
+
+function visibleVehicles(){
+  var out = [];
+  var g = state.selected === "all" ? null : state.groupByKey[state.selected];
+  for(var id in state.vehicles){
+    if(!state.vehicles.hasOwnProperty(id)) continue;
+    var v = state.vehicles[id];
+    if(state.kind !== "all" && v.kind !== state.kind) continue;
+    if(g && !matchesGroup(v, g)) continue;
+    out.push(v);
+  }
+  return out;
+}
+
+function vehicleIcon(v, stale, dense){
+  var yellow = v.kind === "mini" ? " yellow" : "";
+  var arrow = v.dir == null ? "" :
+    '<div class="arrow" style="transform:rotate(' + v.dir + 'deg)"></div>';
+  return L.divIcon({
+    className: "",
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+    html: '<div class="veh' + yellow + (stale ? " stale" : "") + (dense ? " dense" : "") +
+          '" style="--c:' + KIND_COLOR[v.kind] + '">' +
+          '<div class="num">' + esc(v.route) + "</div>" + arrow + "</div>"
+  });
+}
+
+function popupHtml(v){
+  var rows = [];
+  rows.push('<div class="row"><span>Вид</span><span>' + esc(KIND_LABEL[v.kind]) + "</span></div>");
+  if(v.gos) rows.push('<div class="row"><span>Госномер</span><span>' + esc(v.gos) + "</span></div>");
+  if(v.dir != null) rows.push('<div class="row"><span>Курс</span><span>' + Math.round(v.dir) + "° · " + compass(v.dir) + "</span></div>");
+  if(v.avg != null){
+    // меньше полутора минут наблюдений — значение ещё гуляет, показываем «≈»
+    var approx = v.avgSec < 90 ? "≈ " : "";
+    rows.push('<div class="row"><span>Средняя (3 мин)</span><span>' + approx +
+      Math.round(v.avg) + " км/ч</span></div>");
+  } else {
+    rows.push('<div class="row"><span>Средняя (3 мин)</span><span>мало данных</span></div>');
+  }
+  if(v.now != null && v.avg != null && Math.abs(v.now - v.avg) >= 3){
+    rows.push('<div class="row"><span>Сейчас</span><span>' + Math.round(v.now) + " км/ч</span></div>");
+  }
+  if(v.ts){
+    rows.push('<div class="row"><span>Измерено</span><span>' +
+      new Date(v.ts).toLocaleTimeString("ru-RU") + " · " + ageText((Date.now() - v.ts) / 1000) + " назад</span></div>");
+  } else {
+    rows.push('<div class="row"><span>Измерено</span><span>источник не сообщает</span></div>');
+  }
+
+  var badges = [];
+  if(v.wifi) badges.push('<span class="badge">wi-fi</span>');
+
+  var note = (v.ts && (Date.now() - v.ts) / 1000 > STALE_SEC)
+    ? '<div class="note">Позиция устарела: машина давно не передавала данные.</div>' : "";
+
+  var favKey = v.kind + "|" + v.route;
+  var isFav = state.favs.indexOf(favKey) >= 0;
+
+  return '<div class="popup"><b>№' + esc(v.route) + "</b>" + rows.join("") +
+    (badges.length ? '<div class="badges">' + badges.join("") + "</div>" : "") + note +
+    '<button data-fav="' + esc(favKey) + '" data-veh="' + esc(v.id) + '" type="button">' +
+    (isFav ? "Убрать из избранного" : "В избранное") + "</button></div>";
+}
+
+function renderMarkers(){
+  var now = Date.now();
+  var list = visibleVehicles();
+  var alive = {};
+  var dense = list.length > 45;
+
+  // «Весь транспорт» — скопления, конкретный маршрут — отдельные машины.
+  var wantCluster = (state.selected === "all");
+  if(wantCluster !== clustered){
+    for(var old in markers){
+      if(!markers.hasOwnProperty(old)) continue;
+      if(clustered) cluster.removeLayer(markers[old]);
+      else map.removeLayer(markers[old]);
+    }
+    markers = {};
+    clustered = wantCluster;
+  }
+
+  for(var i = 0; i < list.length; i++){
+    var v = list[i];
+    alive[v.id] = true;
+    var stale = !v.ts || (now - v.ts) / 1000 > STALE_SEC;
+    var icon = vehicleIcon(v, stale, dense);
+    var html = popupHtml(v);
+    var m = markers[v.id];
+    if(!m){
+      m = L.marker([v.lat, v.lon], { icon: icon }).bindPopup(html, { maxWidth: 300 });
+      markers[v.id] = m;
+      if(clustered) cluster.addLayer(m);
+      else m.addTo(map);
+    } else {
+      m.setLatLng([v.lat, v.lon]);
+      m.setIcon(icon);
+      if(m.isPopupOpen()) m.setPopupContent(html);
+    }
+  }
+
+  for(var id in markers){
+    if(markers.hasOwnProperty(id) && !alive[id]){
+      if(clustered) cluster.removeLayer(markers[id]);
+      else map.removeLayer(markers[id]);
+      delete markers[id];
+    }
+  }
+
+  // След впереди машины рисуем только для выбранного маршрута, иначе карта превращается в кашу.
+  var showTrail = state.selected !== "all";
+  for(var tid in trailLines){
+    if(trailLines.hasOwnProperty(tid) && (!showTrail || !alive[tid])){
+      map.removeLayer(trailLines[tid]);
+      delete trailLines[tid];
+    }
+  }
+  if(showTrail){
+    for(var k = 0; k < list.length; k++){
+      var vv = list[k];
+      if(!vv.trail || vv.trail.length < 2) continue;
+      var pts = [[vv.lat, vv.lon]];
+      for(var t = 0; t < vv.trail.length; t++) pts.push([vv.trail[t][0], vv.trail[t][1]]);
+      var line = trailLines[vv.id];
+      if(!line){
+        line = L.polyline(pts, {
+          color: KIND_COLOR[vv.kind], weight: 3, opacity: 0.45,
+          dashArray: "1 6", lineCap: "round", pane: "shapePane"
+        }).addTo(map);
+        trailLines[vv.id] = line;
+      } else {
+        line.setLatLngs(pts);
+      }
+    }
+  }
+
+  if(!fitted && keys(markers).length){
+    var group = L.featureGroup(keys(markers).map(function(mid){ return markers[mid]; }));
+    var bounds = group.getBounds();
+    if(bounds.isValid()){
+      var span = bounds.getNorth() - bounds.getSouth();
+      // В городе есть пригородные маршруты: подгонка по всем машинам уводит карту
+      // на весь район. В режиме «весь транспорт» такие выбросы игнорируем.
+      if(state.selected === "all" && span > 0.12){
+        map.setView(CITY_CENTER, 12);
+      } else {
+        map.fitBounds(bounds.pad(0.2), { maxZoom: state.selected === "all" ? 13 : 15 });
+      }
+      fitted = true;
+    }
+  }
+}
+
+function applyFilter(){
+  renderMarkers();
+  updateFooter();
+}
+
+// ------------------------------------------------------------------ остановки
+var STOPS_MIN_ZOOM = 14;
+var stopsRendered = false;
+
+function renderStops(){
+  stopsLayer.clearLayers();
+  stopMarkers = {};
+  stopsRendered = false;
+  var hint = $("hint");
+  hint.className = "";
+  hint.textContent = "";
+  if(!state.showStops) return;
+
+  // 722 остановки на мелком масштабе превращаются в конфетти — показываем их ближе.
+  if(map.getZoom() < STOPS_MIN_ZOOM){
+    hint.className = "on";
+    hint.textContent = "Остановки появятся при масштабе " + STOPS_MIN_ZOOM + " и ближе.";
+    return;
+  }
+  for(var i = 0; i < state.stations.length; i++){
+    var s = state.stations[i];
+    var marker = L.marker([s.lat, s.lon], {
+      pane: "stopsPane",
+      icon: L.divIcon({ className: "", iconSize: [9, 9], iconAnchor: [4, 4], html: '<div class="stop"></div>' })
+    });
+    marker.bindPopup('<div class="popup"><b>' + esc(stationName(s)) + "</b></div>", { maxWidth: 270 });
+    marker.on("popupopen", (function(station, mk){
+      return function(){ requestForecast(station, mk); };
+    })(s, marker));
+    stopsLayer.addLayer(marker);
+    stopMarkers[String(s.id)] = marker;
+  }
+  stopsRendered = true;
+}
+
+// при пересечении порога масштаба слой пересобирается сам
+map.on("zoomend", function(){
+  if(!state.showStops) return;
+  var shouldShow = map.getZoom() >= STOPS_MIN_ZOOM;
+  if(shouldShow !== stopsRendered) renderStops();
+});
+
+function requestForecast(station, marker){
+  marker.setPopupContent('<div class="popup"><b>' + esc(stationName(station)) + "</b>" +
+    '<div class="note">Запрашиваем прогноз…</div></div>');
+  if(!window.Android || !window.Android.requestForecast){
+    marker.setPopupContent('<div class="popup"><b>' + esc(stationName(station)) + "</b>" +
+      '<div class="note">Прогноз доступен только в приложении.</div></div>');
+    return;
+  }
+  window.Android.requestForecast(String(station.id));
+}
+
+window.onForecast = function(payload){
+  if(!payload) return;
+  var marker = stopMarkers[String(payload.id)];
+  if(!marker || !marker.isPopupOpen()) return;
+  var station = null;
+  for(var i = 0; i < state.stations.length; i++){
+    if(String(state.stations[i].id) === String(payload.id)){ station = state.stations[i]; break; }
+  }
+
+  var head = '<div class="popup"><b>' + esc(stationName(station)) + "</b>" +
+    (station && station.descr ? '<div class="row"><span>Направление</span><span>' + esc(station.descr) + "</span></div>" : "");
+
+  var body;
+  if(payload.ok){
+    var data = payload.data;
+    var list = Array.isArray(data) ? data
+      : (data && Array.isArray(data.forecasts)) ? data.forecasts
+      : (data && Array.isArray(data.anims)) ? data.anims : null;
+    if(list && list.length){
+      var rows = [];
+      for(var j = 0; j < Math.min(list.length, 8); j++){
+        var item = list[j] || {};
+        var route = item.rnum || item.route || item.num || "?";
+        var wait = item.arrTime || item.arrt || item.time || item.wait || "?";
+        rows.push('<div class="row"><span>№' + esc(route) + "</span><span>" + esc(wait) + "</span></div>");
+      }
+      body = rows.join("");
+    } else if(list){
+      body = '<div class="note">Источник вернул пустой прогноз.</div>';
+    } else {
+      body = "<pre>" + esc(JSON.stringify(data, null, 1).slice(0, 700)) + "</pre>";
+    }
+  } else {
+    body = '<div class="note">Источник не отдал прогноз: ' + esc(payload.error || "нет ответа") + "</div>";
+  }
+
+  marker.setPopupContent(head + body + "</div>");
+};
+
+// ------------------------------------------------------------------ статус
+window.onStatus = function(status){
+  state.status = status;
+  updateFooter();
+};
+
+function newestAge(){
+  var newest = 0;
+  for(var id in state.vehicles){
+    if(state.vehicles.hasOwnProperty(id) && state.vehicles[id].ts > newest) newest = state.vehicles[id].ts;
+  }
+  if(!newest) return null;
+  return (Date.now() - newest) / 1000;
+}
+
+function updateFooter(){
+  var s = state.status;
+  var list = visibleVehicles();
+  var withAvg = list.filter(function(v){ return v.avg != null; });
+  var avg = null;
+  if(withAvg.length){
+    var sum = 0;
+    for(var i = 0; i < withAvg.length; i++) sum += withAvg[i].avg;
+    avg = sum / withAvg.length;
+  }
+  $("cnt").textContent = (list.length ? "машин: " + list.length : "") +
+    (avg != null ? " · ср. " + Math.round(avg) + " км/ч" : "");
+
+  if(!s){
+    $("upd").textContent = "Ждём данные…";
+    $("age").textContent = "нет данных";
+    $("age").className = "pill";
+    renderDiag();
+    return;
+  }
+
+  var total = keys(state.vehicles).length;
+  var fresh = total ? newestAge() : null;
+
+  if(s.ok && total){
+    $("age").textContent = ageText(fresh);
+    $("age").className = "pill" + (fresh != null && fresh < STALE_SEC ? " ok" : " warn");
+    $("upd").textContent = "Обновлено " + ageText(fresh) + " назад";
+    setBanner("", "");
+  } else if(s.ok && !total){
+    $("age").textContent = "0 машин";
+    $("age").className = "pill bad";
+    $("upd").textContent = "Источник ответил, но позиций нет";
+    setBanner("bad", "Источник вернул 0 машин. Обычно это значит, что не открылась сессия — нажмите ↻.");
+  } else {
+    $("age").textContent = "ошибка";
+    $("age").className = "pill bad";
+    $("upd").textContent = "Нет связи с источником";
+    setBanner("bad", "Нет данных: " + (s.error || "источник недоступен") +
+      ". Показаны последние полученные позиции.");
+  }
+  renderDiag();
+}
+
+function renderDiag(){
+  var s = state.status || {};
+  var kinds = { trolley: 0, bus: 0, mini: 0 };
+  for(var id in state.vehicles){
+    if(!state.vehicles.hasOwnProperty(id)) continue;
+    var k = state.vehicles[id].kind;
+    kinds[k] = (kinds[k] || 0) + 1;
+  }
+  var g = state.groupByKey[state.selected];
+  var shape = g ? (state.shapes[g.ids[0]] || []) : [];
+  var total = keys(state.vehicles).length;
+
+  var lines = [
+    "источник: buscheb.ru · сессия: " + (s.session ? "открыта" : "нет"),
+    "состояние: " + (s.ok ? "ok" : "ошибка") + (s.note ? " · " + s.note : "") + (s.error ? " · " + s.error : ""),
+    "интервал опроса: " + (s.pollMs ? Math.round(s.pollMs / 1000) + " с" : "—"),
+    "машин всего: " + total + "  (тр " + kinds.trolley + ", ав " + kinds.bus + ", мт " + kinds.mini + ")",
+    "маршрутов: " + state.groups.length + " · остановок: " + state.stations.length,
+    "выбрано: " + (g ? groupLabel(g) : "весь транспорт") + " · на карте: " + visibleVehicles().length,
+    "нитка: " + (shape.length ? shape.length + " точек" : (state.shapeNote || "не запрошена")),
+    "средняя скорость: " + (s.avgCity != null
+      ? Math.round(s.avgCity) + " км/ч по " + s.avgCars + " маш."
+      : "накапливаем данные"),
+    "журнал: " + (s.log || "—")
+  ];
+  for(var vid in state.vehicles){
+    if(!state.vehicles.hasOwnProperty(vid)) continue;
+    lines.push("пример: " + JSON.stringify(state.vehicles[vid]).slice(0, 260));
+    break;
+  }
+  $("diag").textContent = lines.join("\n");
+}
+
+// ------------------------------------------------------------------ события
+var kindButtons = document.querySelectorAll(".kind");
+for(var kb = 0; kb < kindButtons.length; kb++){
+  kindButtons[kb].addEventListener("click", (function(btn){
+    return function(){
+      state.kind = btn.dataset.kind;
+      for(var i = 0; i < kindButtons.length; i++){
+        kindButtons[i].classList.toggle("active", kindButtons[i] === btn);
+      }
+      state.selected = "all";
+      renderRouteSelect();
+      renderFavs();
+      store.set(KEY_SEL, { kind: state.kind, route: "all" });
+      drawShape();
+      // масштаб намеренно не сбрасываем: пользователь лишь фильтрует вид транспорта
+      applyFilter();
+    };
+  })(kindButtons[kb]));
+}
+
+$("route").addEventListener("change", function(e){ selectRoute(e.target.value); });
+
+$("favs").addEventListener("click", function(e){
+  var btn = e.target.closest("[data-key]");
+  if(btn) selectRoute(btn.dataset.key);
+});
+
+// Кнопка «в избранное» внутри попапа машины.
+// Слушаем на документе: содержимое попапа переписывается на каждом опросе,
+// и обработчик, навешенный на саму кнопку, терялся бы вместе с ней.
+document.addEventListener("click", function(e){
+  var btn = e.target && e.target.closest ? e.target.closest("[data-fav]") : null;
+  if(!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  toggleFav(btn.dataset.fav, btn.dataset.veh);
+});
+
+function toggleFav(key, vehicleId){
+  var i = state.favs.indexOf(key);
+  if(i >= 0) state.favs.splice(i, 1);
+  else state.favs.push(key);
+  store.set(KEY_FAVS, state.favs);
+  renderFavs();
+
+  // Перерисовываем содержимое открытого попапа, чтобы кнопка поменяла текст.
+  var m = markers[vehicleId];
+  if(m && m.isPopupOpen() && state.vehicles[vehicleId]){
+    m.setPopupContent(popupHtml(state.vehicles[vehicleId]));
+  }
+}
+
+$("btnStops").addEventListener("click", function(){
+  state.showStops = !state.showStops;
+  $("btnStops").classList.toggle("on", state.showStops);
+  renderStops();
+  if(state.showStops && !state.stations.length){
+    setBanner("warn", "Остановки ещё загружаются…");
+    setTimeout(function(){ if(state.stations.length) setBanner("", ""); }, 5000);
+  }
+});
+
+$("btnRefresh").addEventListener("click", function(){
+  if(window.Android && window.Android.refreshNow) window.Android.refreshNow();
+});
+
+$("foot").addEventListener("click", function(){
+  $("diagWrap").classList.toggle("open");
+  relayout();
+});
+
+window.addEventListener("resize", relayout);
+window.addEventListener("orientationchange", relayout);
+
+$("copyDiag").addEventListener("click", function(){
+  var text = $("diag").textContent || "Диагностика пуста";
+  if(window.Android && window.Android.copyDiagnostics) window.Android.copyDiagnostics(text);
+  else if(navigator.clipboard) navigator.clipboard.writeText(text).catch(function(){});
+});
+
+// ------------------------------------------------------------------ вход данных
+window.onRoutes = function(list){
+  state.routes = Array.isArray(list) ? list : [];
+  buildGroups();
+  renderRouteSelect();
+  renderFavs();
+  var g = state.groupByKey[state.selected];
+  if(g) requestShape(g);
+  applyFilter();
+};
+
+window.onStations = function(list){
+  state.stations = Array.isArray(list) ? list : [];
+  renderStops();
+  updateFooter();
+};
+
+window.onVehicles = function(list){
+  state.vehicles = {};
+  var items = Array.isArray(list) ? list : [];
+  for(var i = 0; i < items.length; i++){
+    var raw = items[i];
+    if(!raw || raw.lat == null || raw.lon == null) continue;
+    state.vehicles[String(raw.id)] = {
+      id: String(raw.id),
+      lat: raw.lat,
+      lon: raw.lon,
+      dir: typeof raw.dir === "number" ? raw.dir : null,
+      route: String(raw.route || "?"),
+      kind: kindOf(raw.type),
+      gos: raw.gos || "",
+      ts: raw.ts || 0,
+      low: !!raw.low,
+      wifi: !!raw.wifi,
+      avg: typeof raw.avg === "number" ? raw.avg : null,
+      now: typeof raw.now === "number" ? raw.now : null,
+      avgSec: raw.avgSec || 0,
+      trail: Array.isArray(raw.trail) ? raw.trail : []
+    };
+  }
+  applyFilter();
+};
+
+// ------------------------------------------------------------------ старт
+(function restore(){
+  var saved = store.get(KEY_SEL, null);
+  if(saved && typeof saved.kind === "string" && (saved.kind === "all" || KIND_LABEL[saved.kind])){
+    state.kind = saved.kind;
+  }
+  for(var i = 0; i < kindButtons.length; i++){
+    kindButtons[i].classList.toggle("active", kindButtons[i].dataset.kind === state.kind);
+  }
+  var favs = store.get(KEY_FAVS, []);
+  state.favs = Array.isArray(favs) ? favs.filter(function(x){ return typeof x === "string"; }) : [];
+  if(saved && typeof saved.route === "string") state.selected = saved.route;
+})();
+
+setInterval(updateFooter, 1000);
+renderDiag();
+
+})();
+</script>
+</body>
+</html>
