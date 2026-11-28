@@ -26,9 +26,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Одно окно с картой. Данные тянет Kotlin напрямую по HTTP, страница только рисует.
  *
- * Раньше здесь было два WebView: скрытый с сайтом buscheb.ru (перехват ответов)
- * и наш поверх него. Скрытый не нужен: сайт отдаёт позиции только при живой
- * сессии PHPSESSID, а её достаточно получить одним запросом к index.php.
+ * Сессия buscheb.ru хранится в CookieManager. Отдельный WebView для сайта
+ * не нужен — достаточно одного запроса к index.php для получения PHPSESSID.
  */
 class MainActivity : Activity() {
 
